@@ -554,8 +554,11 @@ class _AbsorbingScreenState extends State<AbsorbingScreen> {
         ScopedPrefs.setString('absorbing_last_finished', playingKey);
         // Hold the list order while the playing card travels to the front,
         // so it moves there instead of popping into place.
-        _suppressReorder = _pageController.hasClients;
-        if (!_suppressReorder) {
+        // Fork addition — strict queue: hitting play on queue item #5 leaves it
+        // at #5 and playback continues from there; the page controller still
+        // scrolls to the card, the list order just isn't rewritten.
+        _suppressReorder = lib.strictQueue ? false : _pageController.hasClients;
+        if (!_suppressReorder && !lib.strictQueue) {
           // No animation needed — persist the move-to-front immediately.
           lib.moveAbsorbingToFront(playingKey);
         }
@@ -592,8 +595,8 @@ class _AbsorbingScreenState extends State<AbsorbingScreen> {
       lib.unblockFromAbsorbing(castKey);
       _lastFinishedId = castKey;
       ScopedPrefs.setString('absorbing_last_finished', castKey);
-      _suppressReorder = _pageController.hasClients;
-      if (!_suppressReorder) {
+      _suppressReorder = lib.strictQueue ? false : _pageController.hasClients;
+      if (!_suppressReorder && !lib.strictQueue) {
         lib.moveAbsorbingToFront(castKey);
       }
       WidgetsBinding.instance.addPostFrameCallback(
@@ -656,7 +659,8 @@ class _AbsorbingScreenState extends State<AbsorbingScreen> {
               _suppressReorder = false;
               // Persist the played item at front so subsequent plays
               // maintain the correct order instead of reverting.
-              if (playingKey != null) {
+              if (playingKey != null &&
+                  !context.read<LibraryProvider>().strictQueue) {
                 context.read<LibraryProvider>().moveAbsorbingToFront(
                   playingKey,
                 );

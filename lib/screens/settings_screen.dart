@@ -303,6 +303,10 @@ class SettingsScreenState extends State<SettingsScreen> {
     final pi = order.indexOf(_podcastQueueMode);
     return order[(bi < pi ? bi : pi).clamp(0, 2)];
   }
+  bool _strictQueue = true;
+  int _strictQueueAdoptSeconds = 30;
+  String _feedSwipeRight = 'queue';
+  String _feedSwipeLeft = 'dismiss';
   bool _queueAutoDownload = false;
   bool _mergeAbsorbingLibraries = false;
   bool _podcastTabEnabled = false;
@@ -616,11 +620,15 @@ class SettingsScreenState extends State<SettingsScreen> {
     final bookMode = await PlayerSettings.getBookQueueMode();
     final podMode = await PlayerSettings.getPodcastQueueMode();
     final qpId = await PlayerSettings.getQueuePlaylistId();
+    final strict = await PlayerSettings.getStrictQueue();
+    final adoptSeconds = await PlayerSettings.getStrictQueueAdoptSeconds();
     if (mounted) {
       setState(() {
         _bookQueueMode = bookMode;
         _podcastQueueMode = podMode;
         _queuePlaylistId = qpId;
+        _strictQueue = strict;
+        _strictQueueAdoptSeconds = adoptSeconds;
       });
     }
   }
@@ -1251,6 +1259,35 @@ class SettingsScreenState extends State<SettingsScreen> {
     await PlayerSettings.setPodcastTabLibraryId(picked);
   }
 
+  Widget _swipeActionTile(
+    String label,
+    String current,
+    Future<void> Function(String) onPick,
+  ) {
+    return ListTile(
+      dense: true,
+      contentPadding: EdgeInsets.zero,
+      title: Text(label),
+      trailing: DropdownButton<String>(
+        value: current,
+        underline: const SizedBox.shrink(),
+        items: const [
+          DropdownMenuItem(value: 'queue', child: Text('Add to queue')),
+          DropdownMenuItem(value: 'playnext', child: Text('Play next')),
+          DropdownMenuItem(value: 'dismiss', child: Text('Dismiss')),
+          DropdownMenuItem(value: 'download', child: Text('Download')),
+          DropdownMenuItem(value: 'played', child: Text('Mark played')),
+          DropdownMenuItem(value: 'none', child: Text('Nothing')),
+        ],
+        onChanged: _loaded
+            ? (v) {
+                if (v != null) unawaited(onPick(v));
+              }
+            : null,
+      ),
+    );
+  }
+
   Future<void> _loadSettings() async {
     final results = await Future.wait([
       AutoRewindSettings.load(),                              // 0
@@ -1309,6 +1346,10 @@ class SettingsScreenState extends State<SettingsScreen> {
     ]);
     final s = results[0] as AutoRewindSettings;
     final progressScale = results.last as double;
+    final strictQueue = await PlayerSettings.getStrictQueue();
+    final strictAdoptSeconds = await PlayerSettings.getStrictQueueAdoptSeconds();
+    final feedSwipeRight = await PlayerSettings.getFeedSwipeRight();
+    final feedSwipeLeft = await PlayerSettings.getFeedSwipeLeft();
     final mp3IndexSeek = await PlayerSettings.getMp3IndexSeeking();
     final coverSize = await PlayerSettings.getCoverSize();
     final cardButtonFill = await PlayerSettings.getCardButtonFill();
@@ -1453,6 +1494,10 @@ class SettingsScreenState extends State<SettingsScreen> {
       _bookQueueMode = bookQueueMode;
       _podcastQueueMode = podcastQueueMode;
       _queuePlaylistId = qpId;
+      _strictQueue = strictQueue;
+      _strictQueueAdoptSeconds = strictAdoptSeconds;
+      _feedSwipeRight = feedSwipeRight;
+      _feedSwipeLeft = feedSwipeLeft;
       _queueAutoDownload = queueAutoDl;
       _mergeAbsorbingLibraries = mergeLibs;
       _maxConcurrentDownloads = maxConc;

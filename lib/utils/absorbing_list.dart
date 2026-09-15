@@ -141,8 +141,14 @@ List<Map<String, dynamic>> buildAbsorbingList(
       // Only pull the active item to the top while it's actually playing.
       // When paused, leave the queue order alone so a freshly-queued
       // "beginning" episode stays first instead of being bumped to 2nd.
+      // Fork addition — strict queue leaves position alone: this is a
+      // view-layer reorder, so without the guard the card visibly jumps to the
+      // top even though the persisted order is untouched.
       final activePlaying = player.hasBook ? player.isPlaying : cast.isCasting;
-      if (!suppressReorder && existingIdx > 0 && activePlaying) {
+      if (!suppressReorder &&
+          !lib.strictQueue &&
+          existingIdx > 0 &&
+          activePlaying) {
         final item = items.removeAt(existingIdx);
         items.insert(0, item);
       } else if (existingIdx < 0) {
@@ -182,7 +188,7 @@ List<Map<String, dynamic>> buildAbsorbingList(
       // episode that's deliberately sitting at the top.
       final freshOnTop =
           items.isNotEmpty && absorbingKeyOf(items[0]) == lib.freshQueuedFrontKey;
-      if (finishedIdx > 0 && !freshOnTop) {
+      if (finishedIdx > 0 && !freshOnTop && !lib.strictQueue) { // fork addition
         final item = items.removeAt(finishedIdx);
         items.insert(0, item);
       }
