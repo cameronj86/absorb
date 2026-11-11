@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../providers/auth_provider.dart';
 import '../providers/library_provider.dart';
 import '../services/api_service.dart';
+import '../widgets/now_playing_sheet.dart';
 import '../services/audio_player_service.dart';
 import '../services/screen_wake.dart';
 import '../services/volume_key_service.dart';
@@ -1262,7 +1263,16 @@ class _AppShellState extends State<AppShell>
                           child: _buildPageStack(context),
                         )
                       : _buildPageStack(context),
-                  bottomNavigationBar: _buildBottomNav(context),
+                  // Fork addition: mini player docked above the nav bar on
+                  // every tab. Renders nothing unless the list layout is on
+                  // and something is loaded, so the stock layout is unaffected.
+                  bottomNavigationBar: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      MiniPlayerBar(navReveal: _navBarAnimController),
+                      _buildBottomNav(context),
+                    ],
+                  ),
                 ),
         );
       },
