@@ -4,6 +4,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'overlay_toast.dart';
 import 'absorb_placement.dart';
+import 'episode_batch_queue.dart';
 import 'swipe_action.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:provider/provider.dart';
@@ -420,6 +421,34 @@ class _EpisodeListSheetState extends State<EpisodeListSheet> {
     if (playlistId != null && playlistId.isNotEmpty) {
       await PlayerSettings.restoreQueueModeIfPlaylistActive(playlistId, backup);
     }
+  }
+
+  /// Fork addition: queue the selected episodes in the order they were tapped.
+  Future<void> _batchQueue({required bool next}) async {
+    if (_selectedEpisodeIds.isEmpty) return;
+    setState(() => _isBatchUpdating = true);
+    final byId = {
+      for (final e in _episodes.whereType<Map<String, dynamic>>())
+        e['id'] as String? ?? '': e,
+    };
+    final batch = [
+      for (final epId in _selectedEpisodeIds)
+        if (byId[epId] != null)
+          (
+            key: '$_itemId-$epId',
+            item: <String, dynamic>{
+              ..._podcastItem,
+              'recentEpisode': Map<String, dynamic>.from(byId[epId]!),
+            },
+          ),
+    ];
+    await enqueueEpisodes(context, batch, next: next);
+    if (!mounted) return;
+    setState(() {
+      _isBatchUpdating = false;
+      _selectMode = false;
+      _selectedEpisodeIds.clear();
+    });
   }
 
   Future<void> _batchMarkFinished(bool finished) async {
@@ -1106,24 +1135,33 @@ class _EpisodeListSheetState extends State<EpisodeListSheet> {
               child: _isBatchUpdating
                   ? Center(child: SizedBox(width: 20, height: 20,
                       child: AdaptiveSpinner(strokeWidth: 2, color: cs.primary)))
+                  // Fork addition: queue the selection; the mark buttons
+                  // shrink to icons to make room.
                   : Row(children: [
                       Expanded(child: FilledButton.tonalIcon(
-                        onPressed: () => _batchMarkFinished(true),
-                        icon: const Icon(Icons.check_circle_rounded, size: 18),
-                        label: Text(l.markFinished),
+                        onPressed: () => _batchQueue(next: false),
+                        icon: const Icon(Icons.playlist_add_rounded, size: 18),
+                        label: const Text('Add to queue'),
                         style: FilledButton.styleFrom(
                           visualDensity: VisualDensity.compact,
                         ),
                       )),
-                      const SizedBox(width: 8),
-                      Expanded(child: OutlinedButton.icon(
+                      const SizedBox(width: 4),
+                      IconButton(
+                        tooltip: 'Play next',
+                        onPressed: () => _batchQueue(next: true),
+                        icon: const Icon(Icons.queue_play_next_rounded),
+                      ),
+                      IconButton(
+                        tooltip: l.markFinished,
+                        onPressed: () => _batchMarkFinished(true),
+                        icon: const Icon(Icons.check_circle_rounded),
+                      ),
+                      IconButton(
+                        tooltip: l.markUnfinished,
                         onPressed: () => _batchMarkFinished(false),
-                        icon: const Icon(Icons.radio_button_unchecked_rounded, size: 18),
-                        label: Text(l.markUnfinished),
-                        style: OutlinedButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                        ),
-                      )),
+                        icon: const Icon(Icons.radio_button_unchecked_rounded),
+                      ),
                     ]),
             ),
         ]),
