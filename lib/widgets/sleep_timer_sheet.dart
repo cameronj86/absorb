@@ -629,7 +629,14 @@ class _SleepTimerSheetState extends State<SleepTimerSheet> {
                     borderRadius: BorderRadius.circular(12))),
             onPressed: () {
               PlayerSettings.setSleepTimerChapters(_customChapters);
-              SleepTimerService().setChapterSleep(_customChapters);
+              final started =
+                  SleepTimerService().setChapterSleep(_customChapters);
+              // Fork addition: chapter sleep can't arm without chapters.
+              if (!started) {
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                    content: Text(
+                        'No chapters to stop at - sleep timer not started')));
+              }
               Navigator.pop(context);
             },
             child: Text(l.sleepTimerSheetStartChapterSleep(_customChapters),

@@ -31,6 +31,15 @@ New logic is in new files wherever possible; upstream files only get small hooks
 - `lib/services/player_settings.dart` — all fork prefs: `strictQueue`, `strictQueueAdoptSeconds`, `inboxWindowDays`, `feedSwipeRight/Left`, `queueListLayout`, `forkPlayerLayout`.
 - Hooks: `absorbing_screen.dart` (returns `QueueListView` early in `build`), `app_shell.dart` (mini bar above the nav bar), `podcast_episode_feed.dart` (Inbox filter, swipes, list row), `settings_screen.dart` ("Queue & Inbox" section page, `_queueInboxGroups`), `audio_player_service.dart` (chapterless skip), `login_screen.dart` + `backup_sync_screen.dart` (trust-all-certs applied on restore; Advanced opens on a TLS error).
 
+## Sleep timer (fork fixes)
+Upstream issues #220 and #330 describe the same failures; upstream had no fix as of 2026-12 (its later changes are Cast-only). All in `sleep_timer_service.dart` (hooks commented "Fork change"/"Fork addition"), pure logic in `sleep_timer_tick_policy.dart`, tests in `test/fork/` (the APK workflow runs `flutter test`).
+- A fired timer disarms as soon as the audio has stopped, before the sleep rewind and its server sync. Upstream disarmed only after all of it, so a throw on the way left the timer armed at zero and it paused every resume until the app was killed. Pause and rewind are bounded by 20s timeouts so the trigger latch can't block later timers.
+- The countdown takes off the real elapsed time when a tick arrives late (monotonic stopwatch, capped at 5 min per tick), not just the nominal 1s/5s, so a throttled background timer can't stretch it. On-time ticks count exactly as upstream, which upstream's fake-clock tests rely on.
+- Cancelling an auto timer holds until the window closes. Upstream cleared the dismissal on every new item (`resetDismiss`, now a no-op), so with a queue each next episode brought it back.
+- The window-start timer re-checks the wall clock before arming: Dart timers stop while the phone sleeps, so it could fire mid-day.
+- Auto end-of-chapter with no chapters (most podcast episodes) falls back to end of episode, or to the timed duration for a book, instead of silently not arming. The sheet says so when manual chapter sleep can't arm.
+- Chapter/episode timers notice the player moving to another item: near the stop point it sleeps right away (the end guard was missed); further away it was a manual switch and re-arms on the new item.
+
 ## Decisions worth not re-litigating
 - The card carousel is kept, behind Settings → Queue & Inbox → List layout (off). Casting also falls back to it; the new player has no cast transport.
 - Strict queue: nothing enters the queue uninvited; a finished item leaves it and the item that slid into its slot plays next.

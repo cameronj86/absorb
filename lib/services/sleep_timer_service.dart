@@ -45,20 +45,13 @@ class AutoSleepSettings {
   );
 
   /// Check if the current time is within the auto sleep window.
-  bool isInWindow() {
-    final now = DateTime.now();
-    final nowMinutes = now.hour * 60 + now.minute;
-    final startMinutes = startHour * 60 + startMinute;
-    final endMinutes = endHour * 60 + endMinute;
-
-    if (startMinutes <= endMinutes) {
-      // Same-day window (e.g. 14:00 – 18:00)
-      return nowMinutes >= startMinutes && nowMinutes < endMinutes;
-    } else {
-      // Overnight window (e.g. 22:00 – 06:00)
-      return nowMinutes >= startMinutes || nowMinutes < endMinutes;
-    }
-  }
+  /// Fork change: logic moved to sleep_timer_tick_policy.dart so it can be
+  /// tested with a fixed clock.
+  bool isInWindow([DateTime? now]) => isInSleepWindow(
+        startMinutes: startHour * 60 + startMinute,
+        endMinutes: endHour * 60 + endMinute,
+        now: now ?? DateTime.now(),
+      );
 
   String get startLabel => _formatTime(startHour, startMinute);
   String get endLabel => _formatTime(endHour, endMinute);
@@ -130,6 +123,24 @@ class SleepTimerService extends ChangeNotifier {
   int _targetChapterIndex = -1;
   double _targetEndSeconds = -1;
   StreamSubscription? _positionSub;
+
+  // Fork addition: the item a chapter or episode timer was armed on, and how
+  // far from the stop point it was last seen. If the player moves to another
+  // item while it was close to the stop point (a queue advance after the end
+  // guard was missed), the stop point has been passed, so sleep right away
+  // instead of running on into the next episode. Further away, it was a
+  // switch by hand, and the timer re-arms on the new item.
+  String? _armedItemKey;
+  double _armedSecondsToStop = double.infinity;
+  static const _missedStopSlackSec = 30.0;
+  String? get _currentItemKey => _player.currentItemId == null
+      ? null
+      : '${_player.currentItemId}-${_player.currentEpisodeId ?? ''}';
+  bool get _movedOffArmedItem =>
+      !_cast.isCasting &&
+      _armedItemKey != null &&
+      _currentItemKey != null &&
+      _currentItemKey != _armedItemKey;
 
   // Where a sleep rewind put us, so hitting play again shortly after can undo
   // it. Falling asleep is what the rewind is for; coming straight back means
@@ -205,9 +216,15 @@ class SleepTimerService extends ChangeNotifier {
 
   int _tickIntervalSeconds = 5;
 
+  // Fork addition: measures the real time between counted ticks, so a tick
+  // the OS delayed still takes off the time that actually passed. Counting
+  // only nominal intervals let a throttled timer run far past its length.
+  final Stopwatch _tickClock = Stopwatch();
+
   void _startTimeCountdown() {
     _timer?.cancel();
     _wasPlaying = _isPlaybackActive;
+    _tickClock..reset()..start();
     _scheduleNextTick();
     _player.addListener(_onPlaybackChanged);
     _cast.addListener(_onPlaybackChanged);
@@ -272,6 +289,7 @@ class SleepTimerService extends ChangeNotifier {
               '(cast=${_cast.isCasting}, reconnecting=${_cast.isReconnecting})');
         }
         _wasPlaying = false;
+        _tickClock.reset(); // fork addition: paused time never counts
         return;
       }
 
@@ -293,6 +311,7 @@ class SleepTimerService extends ChangeNotifier {
               '(cast=${_cast.isCasting}, reconnecting=${_cast.isReconnecting})');
         }
         _wasPlaying = false;
+        _tickClock.reset(); // fork addition: paused time never counts
         return;
       }
       if (action == SleepTimerTickAction.trigger) {
@@ -300,7 +319,11 @@ class SleepTimerService extends ChangeNotifier {
         return;
       }
 
-      _timeRemaining -= Duration(seconds: _tickIntervalSeconds);
+      // Fork change: take off the time that really passed (see _tickClock).
+      final step = sleepTimerTickStep(
+          _tickClock.elapsed, Duration(seconds: _tickIntervalSeconds));
+      _tickClock.reset();
+      _timeRemaining -= step;
       // Switch to fast ticks when approaching fade threshold
       if (_tickIntervalSeconds > 1 &&
           _timeRemaining <= _fadeThreshold + const Duration(seconds: 5)) {
@@ -365,7 +388,9 @@ class SleepTimerService extends ChangeNotifier {
   /// would expire almost the moment it started - so aim at the next one.
   static const _minChapterRemainingSec = 60;
 
-  void setChapterSleep(int numChapters) {
+  /// Fork change: returns whether the timer armed, so the sheet can say so
+  /// instead of closing on nothing.
+  bool setChapterSleep(int numChapters) {
     cancel();
 
     final chapters = _chapterList();
@@ -376,7 +401,7 @@ class SleepTimerService extends ChangeNotifier {
       // off instead so the next resume or foreground check has another go.
       debugPrint('[SleepTimer] Chapter sleep not started: '
           '${chapters.isEmpty ? "no chapters loaded" : currentIdx < 0 ? "position is outside every chapter" : "no position stream"}');
-      return;
+      return false;
     }
 
     // numChapters counts the current chapter, so stop at the end of
@@ -407,6 +432,7 @@ class SleepTimerService extends ChangeNotifier {
     _startChapterMonitor();
     _startShakeDetection();
     notifyListeners();
+    return true;
   }
 
   /// Cast position stream when casting, local player stream otherwise. Null
@@ -418,9 +444,21 @@ class SleepTimerService extends ChangeNotifier {
     _positionSub?.cancel();
     final stream = _positionStream();
     if (stream == null) return;
+    _armedItemKey = _currentItemKey;
     _positionSub = stream.listen((pos) {
       if (!_isPlaybackActive) return;
       if (_targetEndSeconds <= 0) return;
+      if (_movedOffArmedItem) {
+        if (_armedSecondsToStop <= _missedStopSlackSec) {
+          debugPrint('[SleepTimer] Item ended past the stop point - sleeping now');
+          unawaited(_triggerSleep());
+        } else {
+          debugPrint('[SleepTimer] Switched item - re-arming chapter sleep');
+          setChapterSleep(_chaptersRemaining.clamp(1, 999));
+        }
+        return;
+      }
+      _armedSecondsToStop = _targetEndSeconds - _currentPositionSeconds();
 
       // Trigger off the position, not the chapter index: a position that lands
       // in a gap between chapters resolves to no index at all.
@@ -476,12 +514,23 @@ class SleepTimerService extends ChangeNotifier {
   void _startEpisodeMonitor() {
     _positionSub?.cancel();
     // Targets local playback; while casting totalDuration is 0 so this no-ops.
+    _armedItemKey = _currentItemKey;
     _positionSub = _player.positionStream.listen((_) {
       if (_mode != SleepTimerMode.episodes) return;
       if (!_isPlaybackActive) return;
+      if (_movedOffArmedItem) {
+        if (_armedSecondsToStop <= _missedStopSlackSec) {
+          debugPrint('[SleepTimer] Episode ended without the end guard firing - sleeping now');
+          unawaited(_triggerSleep());
+          return;
+        }
+        debugPrint('[SleepTimer] Switched item - end-of-episode now targets it');
+        _armedItemKey = _currentItemKey;
+      }
       final totalSec = _player.totalDuration;
       if (totalSec <= 0) return;
       final posSec = _player.position.inMilliseconds / 1000.0;
+      _armedSecondsToStop = totalSec - posSec;
       if (posSec >= totalSec - _episodeEndGuardSec) {
         unawaited(_triggerSleep());
       }
@@ -561,6 +610,12 @@ class SleepTimerService extends ChangeNotifier {
     return true;
   }
 
+  // Fork addition: upper bounds on the awaits inside a trigger. pause() and
+  // the rewind both wait on a server sync, and while a trigger is in flight
+  // every tick is skipped and every new timer is blocked by the same latches.
+  static const _triggerPauseTimeout = Duration(seconds: 20);
+  static const _triggerRewindTimeout = Duration(seconds: 20);
+
   Future<void> _triggerSleep() async {
     if (_isTriggeringSleep) return;
     final pauseRequested = !_cast.isCastEngaged && _player.isPauseRequested;
@@ -584,24 +639,54 @@ class SleepTimerService extends ChangeNotifier {
         if (_mode == SleepTimerMode.time && _timeRemaining > Duration.zero) {
           return;
         }
-      } else {
-        await _player.pause();
-        // Restore volume so next playback starts at normal level
-        _player.setVolume(_fadeStartVolume);
-        // Auto-rewind so the user resumes from a few seconds back
-        final rewindSeconds = await PlayerSettings.getEffectiveSleepRewindSeconds(_player.currentItemId);
-        if (rewindSeconds > 0) {
-          final from = _player.position;
-          await _player.sleepTimerRewind(rewindSeconds);
+        _isFadingOut = false;
+        cancel();
+        return;
+      }
+
+      // Fork change: the timer is disarmed as soon as the audio has stopped,
+      // before the rewind and its server sync. Upstream only disarmed after
+      // all of it, so anything that threw on the way (a failed sync, a seek
+      // error) left the timer armed at zero, and it paused every resume from
+      // then on until the app was killed.
+      final from = _player.position;
+      final itemId = _player.currentItemId;
+      try {
+        await _player.pause().timeout(_triggerPauseTimeout);
+      } catch (e) {
+        debugPrint('[SleepTimer] Pause failed or timed out: $e');
+      }
+      // Restore volume so next playback starts at normal level
+      _player.setVolume(_fadeStartVolume);
+      if (_player.isPlaying) {
+        // The pause didn't take. Stay armed so the next tick or position
+        // update tries again, rather than letting the book play on all night.
+        debugPrint('[SleepTimer] Still playing after pause - will retry');
+        return;
+      }
+      _isFadingOut = false;
+      cancel();
+
+      // Auto-rewind so the user resumes from a few seconds back
+      try {
+        final rewindSeconds =
+            await PlayerSettings.getEffectiveSleepRewindSeconds(itemId);
+        // Skip if playback moved on (resumed, or another item) meanwhile.
+        if (rewindSeconds > 0 &&
+            !_player.isPlaying &&
+            _player.currentItemId == itemId) {
+          await _player
+              .sleepTimerRewind(rewindSeconds)
+              .timeout(_triggerRewindTimeout);
           _sleepRewoundAt = DateTime.now();
-          _sleepRewoundItemId = _player.currentItemId;
+          _sleepRewoundItemId = itemId;
           _sleepRewoundFrom = from;
           _sleepRewoundTo = _player.position;
           debugPrint('[SleepTimer] Rewound ${rewindSeconds}s');
         }
+      } catch (e) {
+        debugPrint('[SleepTimer] Sleep rewind failed or timed out: $e');
       }
-      _isFadingOut = false;
-      cancel();
     } finally {
       _isTriggeringSleep = false;
     }
@@ -719,6 +804,8 @@ class SleepTimerService extends ChangeNotifier {
     _cast.removeListener(_onPlaybackChanged);
     _positionSub?.cancel();
     _positionSub = null;
+    _armedItemKey = null;
+    _armedSecondsToStop = double.infinity;
     if (_accelSub != null) debugPrint('[SleepTimer] Accelerometer stream stopped');
     _accelSub?.cancel();
     _accelSub = null;
@@ -861,9 +948,12 @@ class SleepTimerService extends ChangeNotifier {
 
   /// Reset the dismiss flag — call when starting a new book or resetting playback.
   /// This lets auto sleep re-trigger even if the user cancelled it earlier.
-  void resetDismiss() {
-    _autoSleepDismissed = false;
-  }
+  ///
+  /// Fork change: a no-op. Upstream cleared the dismissal on every new item,
+  /// so with a queue each next episode brought a cancelled auto timer back,
+  /// and in a long window (10pm-8am) it never stayed off. A cancel now holds
+  /// until the window closes; checkAutoSleep clears it on the way out.
+  void resetDismiss() {}
 
   /// Called on playback start, resume, and app foreground.
   Future<void> checkAutoSleep() async {
@@ -888,18 +978,7 @@ class SleepTimerService extends ChangeNotifier {
       _windowBoundaryTimer?.cancel();
       _windowBoundaryTimer = null;
       if (!isActive && !_autoSleepDismissed) {
-        if (settings.useEndOfChapter) {
-          debugPrint('[SleepTimer] Auto sleep: in window ${settings.startLabel}–${settings.endLabel}, '
-              'starting end-of-chapter timer');
-          setChapterSleep(1);
-          onToast?.call('Auto sleep: end of chapter timer started');
-        } else {
-          debugPrint('[SleepTimer] Auto sleep: in window ${settings.startLabel}–${settings.endLabel}, '
-              'starting ${settings.durationMinutes}m timer');
-          setTimeSleep(Duration(minutes: settings.durationMinutes));
-          onToast?.call('Auto sleep: ${settings.durationMinutes}m timer started');
-        }
-        _autoStarted = true;
+        _startAutoTimer(settings, 'in window ${settings.startLabel}–${settings.endLabel}');
       }
     } else {
       // Not in window yet — schedule a one-shot timer for when it opens
@@ -920,20 +999,49 @@ class SleepTimerService extends ChangeNotifier {
     debugPrint('[SleepTimer] Window boundary timer set for ${delay.inMinutes}m from now');
     _windowBoundaryTimer = Timer(delay, () {
       _windowBoundaryTimer = null;
+      // Fork change: Dart timers run on a clock that stops while the phone
+      // sleeps, so a timer set in the morning for tonight's start can fire
+      // hours late, in the middle of the next day. Only act if the wall clock
+      // agrees we're in the window; otherwise re-evaluate, which reschedules.
+      if (!settings.isInWindow()) {
+        debugPrint('[SleepTimer] Window boundary timer fired outside the window - rescheduling');
+        unawaited(checkAutoSleep());
+        return;
+      }
       if (_isPlaybackActive && !isActive && !_autoSleepDismissed) {
         _wasInWindow = true;
-        if (settings.useEndOfChapter) {
-          debugPrint('[SleepTimer] Window boundary hit — starting end-of-chapter timer');
-          setChapterSleep(1);
-          onToast?.call('Auto sleep: end of chapter timer started');
-        } else {
-          debugPrint('[SleepTimer] Window boundary hit — starting ${settings.durationMinutes}m timer');
-          setTimeSleep(Duration(minutes: settings.durationMinutes));
-          onToast?.call('Auto sleep: ${settings.durationMinutes}m timer started');
-        }
-        _autoStarted = true;
+        _startAutoTimer(settings, 'window boundary hit');
       }
     });
+  }
+
+  /// Fork addition: one place that starts the auto timer. End of chapter
+  /// falls back when there are no chapters to stop at (most podcast episodes,
+  /// or chapters not loaded yet): to the end of the episode for an episode,
+  /// to the timed duration otherwise. Upstream left the timer off in that
+  /// case, so the auto timer silently never armed.
+  void _startAutoTimer(AutoSleepSettings settings, String why) {
+    if (settings.useEndOfChapter) {
+      setChapterSleep(1);
+      if (isActive) {
+        debugPrint('[SleepTimer] Auto sleep ($why): end-of-chapter timer started');
+        onToast?.call('Auto sleep: end of chapter timer started');
+      } else if (_player.currentEpisodeId != null) {
+        debugPrint('[SleepTimer] Auto sleep ($why): no chapters - stopping at end of episode');
+        setEpisodeSleep();
+        onToast?.call('Auto sleep: stops at end of episode');
+      } else {
+        debugPrint('[SleepTimer] Auto sleep ($why): no chapters - '
+            'starting ${settings.durationMinutes}m timer instead');
+        setTimeSleep(Duration(minutes: settings.durationMinutes));
+        onToast?.call('Auto sleep: ${settings.durationMinutes}m timer started');
+      }
+    } else {
+      debugPrint('[SleepTimer] Auto sleep ($why): starting ${settings.durationMinutes}m timer');
+      setTimeSleep(Duration(minutes: settings.durationMinutes));
+      onToast?.call('Auto sleep: ${settings.durationMinutes}m timer started');
+    }
+    _autoStarted = isActive;
   }
 
   void _onShake() async {
