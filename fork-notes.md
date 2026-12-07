@@ -1,6 +1,6 @@
 # Absorb (queue fork) — notes for the next session
 
-Fork of absorb `main`, rebased onto v1.12.1+303 (2026-11-11). Adds an AntennaPod-style queue, an Inbox, and a list-based Now Playing tab with its own player. Built by GitHub Actions (`.github/workflows/personal-apk.yml`, push to `queue`); nothing here is ever compiled in a cloud session, so every patch needs a real CI run before anything is claimed to work.
+Fork of absorb `main`, rebased onto v1.15.1+313 (upstream `650756f6`, 2026-12-07; previously 1.12.1+303). Adds an AntennaPod-style queue, an Inbox, and a list-based Now Playing tab with its own player. Built by GitHub Actions (`.github/workflows/personal-apk.yml`, push to `queue`); nothing here is ever compiled in a cloud session, so every patch needs a real CI run before anything is claimed to work.
 
 ## Carrying the source between sessions
 The cloud workspace does not persist. Source of truth is the fork's `queue` branch; failing that, upstream zip plus the patches applied in order (`absorb-queue.patch`, `-v2`, `-v3`). Do not reconstruct from memory.
@@ -12,15 +12,24 @@ Rebase the fork commits onto the new upstream, don't merge. Last done at 1.12.1+
 - Upstream took the pref key `nowPlayingLayout` (notification text layout). The fork's player layout is `forkPlayerLayout`.
 - Check `_updateAbsorbingCache` for any new raw `_absorbingIdsAdd` call after each rebase: everything that auto-includes must go through its local `queueAdd`.
 
+What the 1.15.1+313 rebase had to reconcile:
+- Upstream moved the Absorbing list builder out of `absorbing_screen.dart` into `lib/utils/absorbing_list.dart` (`buildAbsorbingList`, also used by the TV home and the card preview). The strict-queue guards on the view-layer reorders now live there.
+- Upstream's carousel now holds the order while the playing card animates to the front (`_suppressReorder = _pageController.hasClients`); strict queue still skips that and `moveAbsorbingToFront`.
+- Settings became one page per section (`_sectionPage` + `SettingsGroup`/`SettingsSwitchTile`). "Queue & Inbox" is now its own section page (`_queueInboxGroups`) instead of a `CollapsibleSection`; it is not in the desktop sidebar or the settings search index.
+- `app_shell.dart` was rewritten (desktop workspace, floating pill nav for Material 3 Expressive, glass nav on iOS). `MiniPlayerBar` sits in the phone Scaffold's `bottomNavigationBar` Column above `_buildBottomNav`; not yet checked with the floating pill, which uses `extendBody`.
+- Feed swipe "download" returns no action on platforms without phone plugins, matching upstream's desktop guard.
+- Strict-queue adoption in `library_provider.dart` runs before upstream's new `lacksPhonePlugins` early return.
+
 ## Where things live
 New logic is in new files wherever possible; upstream files only get small hooks, each commented "fork addition" or "Fork addition".
 
 - `lib/widgets/ap_episode_tile.dart` — the one episode row shape (feed, Inbox, queue), cover fallback, time formatters.
 - `lib/widgets/queue_list_view.dart` — Now Playing tab as a drag-to-reorder list.
 - `lib/widgets/now_playing_sheet.dart` — full player (layouts: dial, tape, cover) and `MiniPlayerBar`.
+- `lib/utils/absorbing_list.dart` — upstream's list builder; strict-queue guards on its reorders.
 - `lib/providers/_lp_absorbing.dart` — strict queue, adoption, dismissals, `reorderAbsorbingVisible`, `playNextInAbsorbing`.
 - `lib/services/player_settings.dart` — all fork prefs: `strictQueue`, `strictQueueAdoptSeconds`, `inboxWindowDays`, `feedSwipeRight/Left`, `queueListLayout`, `forkPlayerLayout`.
-- Hooks: `absorbing_screen.dart` (returns `QueueListView` early in `build`), `app_shell.dart` (mini bar above the nav bar), `podcast_episode_feed.dart` (Inbox filter, swipes, list row), `settings_screen.dart` ("Queue & Inbox" section), `audio_player_service.dart` (chapterless skip), `login_screen.dart` + `backup_sync_screen.dart` (trust-all-certs applied on restore; Advanced opens on a TLS error).
+- Hooks: `absorbing_screen.dart` (returns `QueueListView` early in `build`), `app_shell.dart` (mini bar above the nav bar), `podcast_episode_feed.dart` (Inbox filter, swipes, list row), `settings_screen.dart` ("Queue & Inbox" section page, `_queueInboxGroups`), `audio_player_service.dart` (chapterless skip), `login_screen.dart` + `backup_sync_screen.dart` (trust-all-certs applied on restore; Advanced opens on a TLS error).
 
 ## Decisions worth not re-litigating
 - The card carousel is kept, behind Settings → Queue & Inbox → List layout (off). Casting also falls back to it; the new player has no cast transport.

@@ -2415,191 +2415,16 @@ class SettingsScreenState extends State<SettingsScreen> {
                 ),
                 const SizedBox(height: 16),
 
-                // ── Queue & Inbox ──
-                // Everything added on top of upstream lives here rather than
-                // being sprinkled through the stock sections. Two reasons: it's
-                // obvious what's yours when something misbehaves, and it's a
-                // clean insertion at a section boundary, so rebasing onto a new
-                // upstream rarely conflicts.
-                CollapsibleSection(
+                // ── Queue & Inbox ── (fork addition)
+                // Everything added on top of upstream lives in its own section
+                // page rather than being sprinkled through the stock ones, so
+                // it's obvious what's the fork's and rebases rarely conflict.
+                SettingsSectionTile(
                   key: _keyFor('Queue & Inbox'),
                   icon: Icons.inbox_rounded,
                   title: 'Queue & Inbox',
-                  cs: cs,
-                  isExpanded: _expandedSection == 'Queue & Inbox',
-                  onExpansionChanged: (v) => _onSectionExpanded('Queue & Inbox', v),
-                  children: [
-                    SwitchListTile(
-                      title: const Text('List layout'),
-                      subtitle: Text(
-                        _queueListLayout
-                            ? 'Now Playing is a queue you drag to reorder, with a '
-                                'mini player above the tabs.'
-                            : 'Now Playing is the original swipeable cards.',
-                        style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
-                      value: _queueListLayout,
-                      onChanged: _loaded ? (v) async {
-                        setState(() => _queueListLayout = v);
-                        await PlayerSettings.setQueueListLayout(v);
-                        await lib.refreshQueueInboxSettings();
-                      } : null,
-                    ),
-                    if (_queueListLayout) ...[
-                      const Divider(height: 1, indent: 16, endIndent: 16),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('Player layout', style: tt.bodyMedium),
-                            Text('Also switchable from the player itself.',
-                              style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
-                            const SizedBox(height: 8),
-                            SizedBox(width: double.infinity, child: SegmentedButton<String>(
-                              showSelectedIcon: false,
-                              segments: const [
-                                ButtonSegment(value: 'dial', label: Text('Dial')),
-                                ButtonSegment(value: 'tape', label: Text('Tape')),
-                                ButtonSegment(value: 'cover', label: Text('Cover')),
-                              ],
-                              selected: {_forkPlayerLayout},
-                              onSelectionChanged: _loaded ? (s) async {
-                                if (s.isEmpty) return;
-                                setState(() => _forkPlayerLayout = s.first);
-                                await PlayerSettings.setForkPlayerLayout(s.first);
-                              } : null,
-                              style: const ButtonStyle(visualDensity: VisualDensity.compact),
-                            )),
-                          ],
-                        ),
-                      ),
-                    ],
-                    const Divider(height: 1, indent: 16, endIndent: 16),
-                    SwitchListTile(
-                      title: const Text('Strict queue'),
-                      subtitle: Text(
-                        _strictQueue
-                            ? 'The queue is only what you put in it. Playing '
-                                'something already queued leaves it in place.'
-                            : 'In-progress, downloaded and continue-listening items '
-                                'are pulled in automatically, and playing an item '
-                                'moves it to the top.',
-                        style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
-                      value: _strictQueue,
-                      onChanged: _loaded ? (v) async {
-                        setState(() => _strictQueue = v);
-                        await PlayerSettings.setStrictQueue(v);
-                        await lib.refreshQueueInboxSettings();
-                      } : null,
-                    ),
-                    if (_strictQueue) ...[
-                      const Divider(height: 1, indent: 16, endIndent: 16),
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('Add to queue after playing for',
-                              style: tt.bodyMedium),
-                            Text('Anything you play that isn\'t queued gets put at '
-                                'the front once it has run this long.',
-                              style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
-                            const SizedBox(height: 8),
-                            SizedBox(width: double.infinity, child: SegmentedButton<int>(
-                              showSelectedIcon: false,
-                              segments: const [
-                                ButtonSegment(value: 0, label: Text('Never')),
-                                ButtonSegment(value: 15, label: Text('15s')),
-                                ButtonSegment(value: 30, label: Text('30s')),
-                                ButtonSegment(value: 60, label: Text('60s')),
-                              ],
-                              selected: {_strictQueueAdoptSeconds},
-                              onSelectionChanged: _loaded ? (s) async {
-                                if (s.isEmpty) return;
-                                setState(() => _strictQueueAdoptSeconds = s.first);
-                                await PlayerSettings.setStrictQueueAdoptSeconds(s.first);
-                                await lib.refreshQueueInboxSettings();
-                              } : null,
-                              style: const ButtonStyle(visualDensity: VisualDensity.compact),
-                            )),
-                          ],
-                        ),
-                      ),
-                    ],
-                    const Divider(height: 1, indent: 16, endIndent: 16),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('Inbox window', style: tt.bodyMedium),
-                          Text('The Inbox only shows episodes published inside this '
-                              'window. Dismissals older than the window are dropped, '
-                              'since they can no longer affect what you see.',
-                            style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
-                          const SizedBox(height: 8),
-                          SizedBox(width: double.infinity, child: SegmentedButton<int>(
-                            showSelectedIcon: false,
-                            segments: const [
-                              ButtonSegment(value: 7, label: Text('7d')),
-                              ButtonSegment(value: 14, label: Text('14d')),
-                              ButtonSegment(value: 21, label: Text('21d')),
-                              ButtonSegment(value: 30, label: Text('30d')),
-                              ButtonSegment(value: 0, label: Text('All')),
-                            ],
-                            selected: {_inboxWindowDays},
-                            onSelectionChanged: _loaded ? (s) async {
-                              if (s.isEmpty) return;
-                              setState(() => _inboxWindowDays = s.first);
-                              await PlayerSettings.setInboxWindowDays(s.first);
-                              await lib.refreshQueueInboxSettings();
-                            } : null,
-                            style: const ButtonStyle(visualDensity: VisualDensity.compact),
-                          )),
-                        ],
-                      ),
-                    ),
-                    const Divider(height: 1, indent: 16, endIndent: 16),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text('Episode feed swipe actions', style: tt.bodyMedium),
-                          Text('Applies to the Episodes list in a podcast library.',
-                            style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
-                        ],
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: Column(children: [
-                        _swipeActionTile('Swipe right', _feedSwipeRight, (v) async {
-                          await PlayerSettings.setFeedSwipeRight(v);
-                          if (mounted) setState(() => _feedSwipeRight = v);
-                        }),
-                        _swipeActionTile('Swipe left', _feedSwipeLeft, (v) async {
-                          await PlayerSettings.setFeedSwipeLeft(v);
-                          if (mounted) setState(() => _feedSwipeLeft = v);
-                        }),
-                      ]),
-                    ),
-                    const Divider(height: 1, indent: 16, endIndent: 16),
-                    ListTile(
-                      title: const Text('Clear dismissed episodes'),
-                      subtitle: Text(
-                        '${lib.dismissedEpisodeCount} dismissed. Clearing puts any '
-                        'still inside the window back in the Inbox.',
-                        style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
-                      trailing: Icon(Icons.undo_rounded, color: cs.onSurfaceVariant),
-                      onTap: _loaded
-                          ? () async {
-                              await lib.clearDismissedEpisodes();
-                              if (mounted) setState(() {});
-                            }
-                          : null,
-                    ),
-                  ],
+                  summary: _strictQueue ? 'Strict queue' : 'Automatic queue',
+                  onTap: () => _openSection('Queue & Inbox'),
                 ),
                 const SizedBox(height: 16),
 
@@ -2863,6 +2688,7 @@ class SettingsScreenState extends State<SettingsScreen> {
       'Appearance' => (l.sectionAppearance, _appearanceGroups),
       'Customize Stats' => (l.settingsCustomizeStats, _statsGroups),
       'Absorbing Cards' => (Wording.of(context).sectionAbsorbingCards, _absorbingCardsGroups),
+      'Queue & Inbox' => ('Queue & Inbox', _queueInboxGroups), // fork addition
       'Playback' => (l.sectionPlayback, _playbackGroups),
       'Media Controls' => (l.sectionMediaControls, _mediaControlsGroups),
       'Car' => (AppPlatform.isIOS ? l.sectionCarIos : l.sectionCar, _carGroups),
@@ -4155,6 +3981,166 @@ class SettingsScreenState extends State<SettingsScreen> {
                   style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
               ),
             ],
+          ),
+        ],
+      ),
+    ];
+  }
+
+  /// Fork addition: the Queue & Inbox page. Strings are hardcoded English
+  /// on purpose (no ARB keys), see fork-notes.md.
+  List<Widget> _queueInboxGroups(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final tt = Theme.of(context).textTheme;
+    final lib = context.read<LibraryProvider>();
+    Widget segmented<T>({
+      required String title,
+      required String hint,
+      required List<(T, String)> options,
+      required T selected,
+      required Future<void> Function(T) onPick,
+    }) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(title, style: tt.bodyLarge?.copyWith(fontWeight: FontWeight.w500)),
+            Padding(
+              padding: const EdgeInsets.only(top: 2),
+              child: Text(hint, style: tt.bodySmall?.copyWith(color: cs.onSurfaceVariant, height: 1.3)),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
+              width: double.infinity,
+              child: SegmentedButton<T>(
+                showSelectedIcon: false,
+                segments: [
+                  for (final o in options)
+                    ButtonSegment(value: o.$1, label: FittedBox(fit: BoxFit.scaleDown, child: Text(o.$2))),
+                ],
+                selected: {selected},
+                onSelectionChanged: _loaded
+                    ? (v) {
+                        if (v.isEmpty) return;
+                        unawaited(onPick(v.first));
+                      }
+                    : null,
+                style: const ButtonStyle(visualDensity: VisualDensity.compact),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return [
+      SettingsGroup(
+        label: 'Now Playing',
+        children: [
+          SettingsSwitchTile(
+            title: 'List layout',
+            subtitle: _queueListLayout
+                ? 'Now Playing is a queue you drag to reorder, with a mini player above the tabs.'
+                : 'Now Playing is the original swipeable cards.',
+            value: _queueListLayout,
+            onChanged: _loaded
+                ? (v) async {
+                    setState(() => _queueListLayout = v);
+                    await PlayerSettings.setQueueListLayout(v);
+                    await lib.refreshQueueInboxSettings();
+                  }
+                : null,
+          ),
+          if (_queueListLayout)
+            segmented<String>(
+              title: 'Player layout',
+              hint: 'Also switchable from the player itself.',
+              options: const [('dial', 'Dial'), ('tape', 'Tape'), ('cover', 'Cover')],
+              selected: _forkPlayerLayout,
+              onPick: (v) async {
+                setState(() => _forkPlayerLayout = v);
+                await PlayerSettings.setForkPlayerLayout(v);
+              },
+            ),
+        ],
+      ),
+      SettingsGroup(
+        label: 'Queue',
+        children: [
+          SettingsSwitchTile(
+            title: 'Strict queue',
+            subtitle: _strictQueue
+                ? 'The queue is only what you put in it. Playing something already queued leaves it in place.'
+                : 'In-progress, downloaded and continue-listening items are pulled in automatically, '
+                    'and playing an item moves it to the top.',
+            value: _strictQueue,
+            onChanged: _loaded
+                ? (v) async {
+                    setState(() => _strictQueue = v);
+                    await PlayerSettings.setStrictQueue(v);
+                    await lib.refreshQueueInboxSettings();
+                  }
+                : null,
+          ),
+          if (_strictQueue)
+            segmented<int>(
+              title: 'Add to queue after playing for',
+              hint: "Anything you play that isn't queued gets put at the front once it has run this long.",
+              options: const [(0, 'Never'), (15, '15s'), (30, '30s'), (60, '60s')],
+              selected: _strictQueueAdoptSeconds,
+              onPick: (v) async {
+                setState(() => _strictQueueAdoptSeconds = v);
+                await PlayerSettings.setStrictQueueAdoptSeconds(v);
+                await lib.refreshQueueInboxSettings();
+              },
+            ),
+        ],
+      ),
+      SettingsGroup(
+        label: 'Inbox',
+        children: [
+          segmented<int>(
+            title: 'Inbox window',
+            hint: 'The Inbox only shows episodes published inside this window. Dismissals older '
+                'than the window are dropped, since they can no longer affect what you see.',
+            options: const [(7, '7d'), (14, '14d'), (21, '21d'), (30, '30d'), (0, 'All')],
+            selected: _inboxWindowDays,
+            onPick: (v) async {
+              setState(() => _inboxWindowDays = v);
+              await PlayerSettings.setInboxWindowDays(v);
+              await lib.refreshQueueInboxSettings();
+            },
+          ),
+          SettingsTile(
+            title: 'Clear dismissed episodes',
+            subtitle: '${lib.dismissedEpisodeCount} dismissed. Clearing puts any '
+                'still inside the window back in the Inbox.',
+            trailing: Icon(Icons.undo_rounded, color: cs.onSurfaceVariant),
+            onTap: _loaded
+                ? () async {
+                    await lib.clearDismissedEpisodes();
+                    if (mounted) setState(() {});
+                  }
+                : null,
+          ),
+        ],
+      ),
+      SettingsGroup(
+        label: 'Episode feed swipe actions',
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            child: Column(children: [
+              _swipeActionTile('Swipe right', _feedSwipeRight, (v) async {
+                await PlayerSettings.setFeedSwipeRight(v);
+                if (mounted) setState(() => _feedSwipeRight = v);
+              }),
+              _swipeActionTile('Swipe left', _feedSwipeLeft, (v) async {
+                await PlayerSettings.setFeedSwipeLeft(v);
+                if (mounted) setState(() => _feedSwipeLeft = v);
+              }),
+            ]),
           ),
         ],
       ),
