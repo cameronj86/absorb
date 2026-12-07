@@ -18,6 +18,7 @@ import '../services/scoped_prefs.dart';
 import '../utils/app_platform.dart';
 import 'ap_episode_tile.dart';
 import 'card_buttons.dart' show showErrorToast;
+import 'episode_batch_queue.dart';
 import 'episode_list_sheet.dart';
 import 'episode_row.dart';
 import 'overlay_toast.dart';
@@ -96,6 +97,12 @@ class _PodcastEpisodeFeedState extends State<PodcastEpisodeFeed> {
   /// empty.
   bool get _isShelfFilter =>
       _filter == 'upnext' || _filter == 'new' || _filter == 'finished';
+
+  // Fork addition: multiselect. Keyed by queue key in the order tapped
+  // (map literals keep insertion order), which is the order they're queued.
+  bool _selectMode = false;
+  final _selected = <String, Map<String, dynamic>>{};
+  bool _batchBusy = false;
 
   @override
   void initState() {
@@ -743,6 +750,104 @@ class _PodcastEpisodeFeedState extends State<PodcastEpisodeFeed> {
     if (mounted && _isShelfFilter) unawaited(_loadShelf());
   }
 
+  // ── Fork addition: multiselect ──
+
+  String _keyOf(Map<String, dynamic> ep) =>
+      '${_showIdOf(ep)}-${ep['id'] as String? ?? ''}';
+
+  void _toggleSelected(Map<String, dynamic> ep) {
+    final key = _keyOf(ep);
+    setState(() {
+      if (_selected.remove(key) == null) _selected[key] = ep;
+    });
+  }
+
+  void _exitSelectMode() => setState(() {
+        _selectMode = false;
+        _selected.clear();
+      });
+
+  /// Select every visible row, or clear them if they're all selected already.
+  void _toggleSelectAll(List<Map<String, dynamic>> visible) {
+    setState(() {
+      if (visible.every((ep) => _selected.containsKey(_keyOf(ep)))) {
+        for (final ep in visible) {
+          _selected.remove(_keyOf(ep));
+        }
+      } else {
+        for (final ep in visible) {
+          _selected.putIfAbsent(_keyOf(ep), () => ep);
+        }
+      }
+    });
+  }
+
+  Future<void> _queueSelected({required bool next}) async {
+    if (_selected.isEmpty || _batchBusy) return;
+    setState(() => _batchBusy = true);
+    final batch = [
+      for (final e in _selected.entries)
+        (
+          key: e.key,
+          item: <String, dynamic>{
+            ..._podcastItemOf(e.value),
+            'recentEpisode': Map<String, dynamic>.from(e.value),
+          },
+        ),
+    ];
+    await enqueueEpisodes(context, batch, next: next);
+    if (!mounted) return;
+    setState(() {
+      _batchBusy = false;
+      _selectMode = false;
+      _selected.clear();
+    });
+  }
+
+  Widget _selectableRow(LibraryProvider lib, Map<String, dynamic> ep,
+      ColorScheme cs) {
+    final showId = _showIdOf(ep);
+    final selected = _selected.containsKey(_keyOf(ep));
+    return InkWell(
+      onTap: () => _toggleSelected(ep),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(8, 8, 16, 8),
+        child: Row(
+          children: [
+            Checkbox(
+              value: selected,
+              onChanged: (_) => _toggleSelected(ep),
+              visualDensity: VisualDensity.compact,
+              materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            const SizedBox(width: 4),
+            _showCover(lib, showId, cs),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    _showTitleOf(ep),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                      color: cs.primary,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  SelectableEpisodeRow(episode: ep, itemId: showId),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
@@ -771,7 +876,7 @@ class _PodcastEpisodeFeedState extends State<PodcastEpisodeFeed> {
         ? _shelfEpisodes
         : _episodes.where((ep) => _matchesFilter(lib, ep)).toList();
 
-    return RefreshIndicator(
+    final feed = RefreshIndicator(
       onRefresh: _refresh,
       child: CustomScrollView(
         controller: _scroll,
@@ -787,6 +892,21 @@ class _PodcastEpisodeFeedState extends State<PodcastEpisodeFeed> {
                   scrollDirection: Axis.horizontal,
                   child: Row(
                     children: [
+                      // Fork addition: enter multiselect.
+                      ActionChip(
+                        avatar: Icon(
+                          _selectMode
+                              ? Icons.close_rounded
+                              : Icons.checklist_rounded,
+                          size: 18,
+                        ),
+                        label: Text(_selectMode ? 'Done' : 'Select'),
+                        onPressed: _selectMode
+                            ? _exitSelectMode
+                            : () => setState(() => _selectMode = true),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                      const SizedBox(width: 8),
                       for (final (key, label) in [
                         ('inbox', 'Inbox'),
                         ('all', l.filterAllEpisodes),
@@ -848,6 +968,7 @@ class _PodcastEpisodeFeedState extends State<PodcastEpisodeFeed> {
                   );
                 }
                 final ep = filtered[i];
+                if (_selectMode) return _selectableRow(lib, ep, cs);
                 final showId = _showIdOf(ep);
                 final epId = ep['id'] as String? ?? '';
                 return SwipeAction(
@@ -905,10 +1026,37 @@ class _PodcastEpisodeFeedState extends State<PodcastEpisodeFeed> {
                 );
               },
             ),
-          // Room for the floating pill bar.
-          const SliverToBoxAdapter(child: SizedBox(height: 96)),
+          // Room for the floating pill bar (and the selection bar above it).
+          SliverToBoxAdapter(child: SizedBox(height: _selectMode ? 160 : 96)),
         ],
       ),
+    );
+    if (!_selectMode) return feed;
+    final selectedVisible =
+        filtered.where((ep) => _selected.containsKey(_keyOf(ep))).length;
+    return Stack(
+      children: [
+        feed,
+        Positioned(
+          left: 0,
+          right: 0,
+          // Sits above the library's Shows/Episodes pill.
+          bottom: 76,
+          child: Center(
+            child: EpisodeSelectionBar(
+              selectedCount: _selected.length,
+              allSelected: filtered.isNotEmpty &&
+                  selectedVisible == filtered.length,
+              canSelectAll: filtered.isNotEmpty,
+              busy: _batchBusy,
+              onSelectAll: () => _toggleSelectAll(filtered),
+              onClose: _exitSelectMode,
+              onAddToQueue: () => _queueSelected(next: false),
+              onPlayNext: () => _queueSelected(next: true),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

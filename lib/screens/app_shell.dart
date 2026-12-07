@@ -417,6 +417,7 @@ class _AppShellState extends State<AppShell>
   }
 
   void _navigateToPrepared(int index) {
+    _startOnShows = false; // fork addition
     if (index == _currentIndex) {
       // Already on this tab — handle re-tap actions
       if (index == 2) {
@@ -573,6 +574,17 @@ class _AppShellState extends State<AppShell>
 
   void _loadStartScreen() {
     PlayerSettings.getStartScreen().then((idx) {
+      // Fork addition: "Shows" opens the Library page on the podcast library.
+      if (mounted && idx == PlayerSettings.startScreenShows) {
+        _startOnShows = true;
+        if (_currentIndex != 1) {
+          setState(() => _currentIndex = 1);
+          _syncPlayerOnScreen();
+          _ensurePageBuilt(1);
+        }
+        _applyShowsStart();
+        return;
+      }
       if (idx == 3 && !_statsTabShown) return;
       if (mounted && idx != _currentIndex && idx >= 0 && idx <= 4) {
         setState(() => _currentIndex = idx);
@@ -581,6 +593,41 @@ class _AppShellState extends State<AppShell>
         _restoreBookLibraryForCurrentTab(restoreLibraryPage: true);
       }
     });
+  }
+
+  // Fork addition: launched on the Shows start screen. Holds until the user
+  // switches tab, so the launch-time "Library means the book library" restore
+  // doesn't pull the podcast library back out from under it.
+  bool _startOnShows = false;
+  bool _showsStartApplied = false;
+
+  /// Select the podcast library for a Shows start: the dedicated Podcasts
+  /// tab's library when that tab is on, otherwise the selected library if
+  /// it's already a podcast one, otherwise the first podcast library.
+  /// Libraries and the Podcasts-tab prefs both load asynchronously, so this
+  /// is re-run from each of those until it has something to act on.
+  void _applyShowsStart() {
+    if (!mounted || !_startOnShows || _showsStartApplied) return;
+    final lib = context.read<LibraryProvider>();
+    if (lib.libraries.isEmpty) return;
+    // Once only: after this the library chip is the user's again.
+    _showsStartApplied = true;
+    String? target;
+    if (_podcastsShown(lib)) {
+      target = _podcastTabLibraryId;
+    } else if (lib.isPodcastLibrary) {
+      return;
+    } else {
+      for (final l in lib.libraries) {
+        if ((l['mediaType'] as String?) == 'podcast') {
+          target = l['id'] as String?;
+          break;
+        }
+      }
+    }
+    if (target != null && target != lib.selectedLibraryId) {
+      lib.selectLibraryLight(target);
+    }
   }
 
   @override
@@ -677,6 +724,7 @@ class _AppShellState extends State<AppShell>
       lib.libraries.any((l) => l['id'] == _podcastTabLibraryId);
 
   void _restoreBookLibraryForCurrentTab({bool restoreLibraryPage = false}) {
+    if (_startOnShows) return _applyShowsStart(); // fork addition
     final lib = context.read<LibraryProvider>();
     final podcastsShown = _podcastsShown(lib);
     if (shouldRestoreBookLibrary(

@@ -1849,8 +1849,11 @@ class PlayerSettings {
   static Future<bool> getTrueCoverColors() => _get('trueCoverColors', false);
   static Future<void> setTrueCoverColors(bool v) => _set('trueCoverColors', v);
 
-  /// Default start screen tab index: 0=Home, 1=Library, 2=Absorbing, 3=Stats, 4=Settings
-  static Future<int> getStartScreen() => _get('startScreen', 2);
+  /// Default start screen tab index: 0=Home, 1=Library, 2=Absorbing, 3=Stats, 4=Settings,
+  /// 5=Shows (fork addition: Library page on the podcast library).
+  static const int startScreenShows = 5;
+  // Fork addition: Shows is the default (was 2, Absorbing).
+  static Future<int> getStartScreen() => _get('startScreen', startScreenShows);
   static Future<void> setStartScreen(int value) => _set('startScreen', value);
 
   /// Cached seed color from the last cover-art derivation, so we can show
