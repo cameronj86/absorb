@@ -362,7 +362,7 @@ class SettingsScreenState extends State<SettingsScreen> {
   bool _useColorEverywhere = false;
   bool _trueCoverColors = false;
   String _language = '';
-  int _startScreen = 2;
+  int _startScreen = PlayerSettings.startScreenShows; // fork addition: was 2
   final Map<String, int> _statsGoalMinutes = {
     for (final p in PlayerSettings.statsGoalPeriods) p: 0
   };
@@ -2848,6 +2848,8 @@ class SettingsScreenState extends State<SettingsScreen> {
                     segments: [
                       ButtonSegment(value: 0, label: FittedBox(fit: BoxFit.scaleDown, child: Text(l.startScreenHome, maxLines: 1))),
                       ButtonSegment(value: 1, label: FittedBox(fit: BoxFit.scaleDown, child: Text(l.startScreenLibrary, maxLines: 1))),
+                      // Fork addition: start on the podcast library.
+                      const ButtonSegment(value: PlayerSettings.startScreenShows, label: FittedBox(fit: BoxFit.scaleDown, child: Text('Shows', maxLines: 1))),
                       ButtonSegment(value: 2, label: FittedBox(fit: BoxFit.scaleDown, child: Text(Wording.of(context).startScreenAbsorb, maxLines: 1))),
                       if (_statsTabShown)
                         ButtonSegment(value: 3, label: FittedBox(fit: BoxFit.scaleDown, child: Text(l.startScreenStats, maxLines: 1))),

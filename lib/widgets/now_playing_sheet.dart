@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -609,6 +610,82 @@ class _NowPlayingSheetState extends State<NowPlayingSheet> {
     return 'ends ${_clockTime(ends)}';
   }
 
+  // ── Fork addition: dial scrubbing ──
+
+  /// Lets the dial's ring be dragged or tapped to seek, the way the slider
+  /// is. Only touches that land on the ring itself are taken (not the time
+  /// readout in the middle, not the open gap at the bottom), and those are
+  /// claimed straight away so a drag round the ring isn't stolen by the
+  /// sheet's swipe-down-to-close.
+  Widget _dialScrubber({
+    required Size size,
+    required double duration,
+    required double fraction,
+    required Widget child,
+  }) {
+    final center = size.center(Offset.zero);
+    // Matches _DialPainter's ring radius.
+    final radius = math.min(size.width, size.height) / 2 - 10;
+    var last = fraction;
+
+    double relAngle(Offset local) {
+      final v = local - center;
+      return (math.atan2(v.dy, v.dx) - _DialPainter._start) % (2 * math.pi);
+    }
+
+    bool onRing(Offset local) {
+      if (duration <= 0 || radius <= 0) return false;
+      final dist = (local - center).distance;
+      if (dist < radius * 0.7 || dist > radius + 28) return false;
+      // A little grace past each end of the arc.
+      final rel = relAngle(local);
+      return rel <= _DialPainter._sweep + 0.15 || rel >= 2 * math.pi - 0.15;
+    }
+
+    double fractionAt(Offset local) {
+      final rel = relAngle(local);
+      // In the gap at the bottom, or a leap across the dial: hold at the end
+      // the finger came from rather than wrapping 100% -> 0% or back.
+      final f = rel <= _DialPainter._sweep ? rel / _DialPainter._sweep : -1.0;
+      if (f < 0 || (f - last).abs() > 0.5) return last >= 0.5 ? 1.0 : 0.0;
+      return f;
+    }
+
+    void scrubAt(Offset local) {
+      last = fractionAt(local);
+      _scrubTo(last * duration);
+    }
+
+    return RawGestureDetector(
+      behavior: HitTestBehavior.opaque,
+      gestures: {
+        _RingPanRecognizer: GestureRecognizerFactoryWithHandlers<
+            _RingPanRecognizer>(
+          () => _RingPanRecognizer(claims: onRing),
+          (r) => r
+            ..claims = onRing
+            ..onStart = (g) {
+              last = fraction;
+              // Touching the ring off the arc's ends (the grace zone) snaps
+              // to that end instead of jumping across.
+              final rel = relAngle(g.localPosition);
+              if (rel > _DialPainter._sweep) {
+                last = rel < math.pi * 1.75 ? 1.0 : 0.0;
+                _scrubTo(last * duration);
+                return;
+              }
+              last = rel / _DialPainter._sweep;
+              _scrubTo(last * duration);
+            }
+            ..onUpdate = ((g) => scrubAt(g.localPosition))
+            ..onEnd = ((_) => _commitScrub())
+            ..onCancel = (() => setState(() => _scrub = null)),
+        ),
+      },
+      child: child,
+    );
+  }
+
   // ── Layout: dial ──
 
   Widget _dial(LibraryProvider lib) {
@@ -636,7 +713,13 @@ class _NowPlayingSheetState extends State<NowPlayingSheet> {
               child: Center(
                 child: AspectRatio(
                   aspectRatio: 1,
-                  child: CustomPaint(
+                  // Fork addition: the ring scrubs like the slider below it.
+                  child: LayoutBuilder(
+                    builder: (context, box) => _dialScrubber(
+                      size: box.biggest,
+                      duration: d,
+                      fraction: fraction,
+                      child: CustomPaint(
                     painter: _DialPainter(
                       fraction: fraction,
                       track: cs.surfaceContainerHighest,
@@ -676,6 +759,8 @@ class _NowPlayingSheetState extends State<NowPlayingSheet> {
                           ),
                         ),
                       ),
+                    ),
+                  ),
                     ),
                   ),
                 ),
@@ -966,6 +1051,25 @@ class _NowPlayingSheetState extends State<NowPlayingSheet> {
         child: body,
       ),
     );
+  }
+}
+
+/// Fork addition: a pan that only takes pointers landing where [claims] says,
+/// and wins them at once, so the dial ring scrubs instead of the modal sheet
+/// treating the drag as swipe-to-close.
+class _RingPanRecognizer extends PanGestureRecognizer {
+  bool Function(Offset local) claims;
+
+  _RingPanRecognizer({required this.claims});
+
+  @override
+  bool isPointerAllowed(PointerEvent event) =>
+      claims(event.localPosition) && super.isPointerAllowed(event);
+
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    super.addAllowedPointer(event);
+    resolve(GestureDisposition.accepted);
   }
 }
 

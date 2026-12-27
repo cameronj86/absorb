@@ -28,8 +28,10 @@ New logic is in new files wherever possible; upstream files only get small hooks
 - `lib/widgets/now_playing_sheet.dart` — full player (layouts: dial, tape, cover) and `MiniPlayerBar`.
 - `lib/utils/absorbing_list.dart` — upstream's list builder; strict-queue guards on its reorders.
 - `lib/providers/_lp_absorbing.dart` — strict queue, adoption, dismissals, `reorderAbsorbingVisible`, `playNextInAbsorbing`.
-- `lib/services/player_settings.dart` — all fork prefs: `strictQueue`, `strictQueueAdoptSeconds`, `inboxWindowDays`, `feedSwipeRight/Left`, `queueListLayout`, `forkPlayerLayout`.
-- Hooks: `absorbing_screen.dart` (returns `QueueListView` early in `build`), `app_shell.dart` (mini bar above the nav bar), `podcast_episode_feed.dart` (Inbox filter, swipes, list row), `settings_screen.dart` ("Queue & Inbox" section page, `_queueInboxGroups`), `audio_player_service.dart` (chapterless skip), `login_screen.dart` + `backup_sync_screen.dart` (trust-all-certs applied on restore; Advanced opens on a TLS error).
+- `lib/services/player_settings.dart` — all fork prefs: `strictQueue`, `strictQueueAdoptSeconds`, `inboxWindowDays`, `feedSwipeRight/Left`, `queueListLayout`, `forkPlayerLayout`. Also `startScreenShows` (5) and the `startScreen` default changed from 2 to it.
+- `lib/widgets/episode_batch_queue.dart` — `enqueueEpisodes` (batch add to queue / play next, in selection order) and `EpisodeSelectionBar`, used by the Episodes feed and the show episode-list sheet.
+- Hooks: `podcast_episode_feed.dart` also has the Select chip and selection mode; `episode_list_sheet.dart`'s existing select mode gained Add to queue / Play next (mark finished/unfinished became icon buttons to fit); `now_playing_sheet.dart` dial ring is a scrubber (`_dialScrubber`, `_RingPanRecognizer`); `app_shell.dart` `_startOnShows` / `_applyShowsStart`; `settings_screen.dart` "Shows" start-screen segment.
+- Hooks (queue): `absorbing_screen.dart` (returns `QueueListView` early in `build`), `app_shell.dart` (mini bar above the nav bar), `podcast_episode_feed.dart` (Inbox filter, swipes, list row), `settings_screen.dart` ("Queue & Inbox" section page, `_queueInboxGroups`), `audio_player_service.dart` (chapterless skip), `login_screen.dart` + `backup_sync_screen.dart` (trust-all-certs applied on restore; Advanced opens on a TLS error).
 
 ## Decisions worth not re-litigating
 - The card carousel is kept, behind Settings → Queue & Inbox → List layout (off). Casting also falls back to it; the new player has no cast transport.
@@ -39,7 +41,12 @@ New logic is in new files wherever possible; upstream files only get small hooks
 - No colours of the fork's own: everything reads the app theme.
 - New strings are hardcoded English (no ARB keys, no `gen-l10n`).
 
+- Start screen "Shows" (value 5, the default) opens the Library page on the podcast library: the dedicated Podcasts tab's library if that tab is on, else the selected library if it's a podcast one, else the first podcast library. Applied once at launch; it suppresses the launch-time "Library page means the book library" restore until the user changes tab. An explicitly saved start screen still wins, so anyone who picked one keeps it.
+- Shows multiselect is per episode, not per show (Cam's call, 2026-12-07). Selected episodes queue in the order they were tapped; Select all appends the visible rows in list order. Add to queue skips anything already queued; Play next moves already-queued ones up.
+- The dial ring takes only touches on the ring band (not the centre readout or the bottom gap) and claims them immediately, so dragging round it doesn't trigger the sheet's swipe-to-close. A tap on the ring seeks, like a tap on the slider. Crossing the bottom gap or leaping across the dial holds at the nearer end instead of wrapping 100% to 0%.
+
 ## Still waiting on a real-world answer
 - Whether ABS sends `size` on feed episodes (the row shows it when present, hides it otherwise).
 - Whether a queued episode whose file the server deleted at 21 days fails cleanly or stalls the queue.
+- Whether the dial scrub band (0.7r to r+28px) is comfortable on a real phone, and whether claiming ring touches eagerly ever blocks a swipe-to-close someone meant.
 - Whether the player sheet closing two seconds after the player empties is the right debounce between queue items.
