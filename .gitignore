@@ -62,7 +62,9 @@ android/key.properties
 *.sh
 
 # Tests (local only)
-/test/
+/test/*
+# Fork addition: the fork's own tests are committed (run by the APK workflow).
+!/test/fork/
 
 # Battery profiling output
 /battery-reports/
