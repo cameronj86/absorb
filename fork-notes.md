@@ -26,6 +26,7 @@ New logic is in new files wherever possible; upstream files only get small hooks
 - `lib/widgets/ap_episode_tile.dart` — the one episode row shape (feed, Inbox, queue), cover fallback, time formatters.
 - `lib/widgets/queue_list_view.dart` — Now Playing tab as a drag-to-reorder list.
 - `lib/widgets/now_playing_sheet.dart` — full player (layouts: dial, tape, cover) and `MiniPlayerBar`.
+  Opens edge to edge as a modal sheet, and Flutter strips the status bar inset from those, so `build` puts it back for the layouts' `SafeArea`s (test: `test/fork/now_playing_insets_test.dart`).
 - `lib/utils/absorbing_list.dart` — upstream's list builder; strict-queue guards on its reorders.
 - `lib/providers/_lp_absorbing.dart` — strict queue, adoption, dismissals, `reorderAbsorbingVisible`, `playNextInAbsorbing`.
 - `lib/services/player_settings.dart` — all fork prefs: `strictQueue`, `strictQueueAdoptSeconds`, `inboxWindowDays`, `feedSwipeRight/Left`, `queueListLayout`, `forkPlayerLayout`. Also `startScreenShows` (5) and the `startScreen` default changed from 2 to it.
