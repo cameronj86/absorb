@@ -1037,7 +1037,14 @@ class _NowPlayingSheetState extends State<NowPlayingSheet> {
   @override
   Widget build(BuildContext context) {
     final lib = context.watch<LibraryProvider>();
-    final size = MediaQuery.sizeOf(context);
+    final mq = MediaQuery.of(context);
+    final size = mq.size;
+    // A modal bottom sheet strips the top inset from its MediaQuery, so the
+    // SafeAreas in the layouts would see no status bar and draw the top bar
+    // under the clock. Put the real inset back. Not `useSafeArea: true` on the
+    // route: that shrinks the whole sheet, and the background (and cover art)
+    // should still run up behind the status bar.
+    final topInset = MediaQueryData.fromView(View.of(context)).viewPadding.top;
     final Widget body = switch (_layout) {
       'tape' => _tape(lib),
       'cover' => _cover(lib),
@@ -1048,7 +1055,13 @@ class _NowPlayingSheetState extends State<NowPlayingSheet> {
       width: size.width,
       child: Material(
         color: Theme.of(context).colorScheme.surface,
-        child: body,
+        child: MediaQuery(
+          data: mq.copyWith(
+            padding: mq.padding.copyWith(top: topInset),
+            viewPadding: mq.viewPadding.copyWith(top: topInset),
+          ),
+          child: body,
+        ),
       ),
     );
   }
